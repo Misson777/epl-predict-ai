@@ -76,9 +76,62 @@ From the project root, with the virtual environment activated:
 ```powershell
 python backend\manage.py check
 python backend\manage.py test apps.core apps.data_ingestion
+python backend\manage.py makemigrations --check --dry-run
 ```
 
 These commands use the configured database. The test suite mocks provider HTTP requests and does not require an API token or a live provider connection.
+
+## Historical match data ingestion
+
+Historical match data is imported through a reusable CSV service in
+`apps.data_ingestion.services.csv_import`; the management command is an
+operator-facing wrapper. It stores competitions, seasons, canonical teams,
+team aliases, matches, source-row provenance, and an import-run summary. This
+pipeline is independent of the Football-Data.org API client.
+
+The match CSV must include these case-insensitive columns:
+
+| Column | Requirement |
+| --- | --- |
+| `Date` | Required; `YYYY-MM-DD` or `DD/MM/YYYY`. Match year must be one of the season's two years. |
+| `HomeTeam`, `AwayTeam` | Required non-empty team names. |
+| `FTHG`, `FTAG` | Required columns; both may be blank for an incomplete future fixture, otherwise both must be non-negative whole-number goals. |
+| `Time` | Optional kickoff in `HH:MM` or `HH:MM:SS`. When supplied, it is interpreted as Europe/London local time and stored as an aware datetime. |
+| `HTHG`, `HTAG` | Optional as a pair; if supplied, both scores must be present together and not exceed full-time scores. |
+
+Example:
+
+```powershell
+python backend\manage.py import_epl_csv data\matches.csv --season 2025-2026
+```
+
+An optional mapping CSV can explicitly map source spellings to canonical
+identities. It must have `source_name,canonical_name` headers:
+
+```powershell
+python backend\manage.py import_epl_csv data\matches.csv --season 2025-2026 --team-mapping data\team-names.csv
+```
+
+Names are matched after Unicode normalization, case folding, and punctuation
+and whitespace normalization. Mapping entries are exact and must not map one
+normalized source name to multiple canonical names. Unmapped names that do not
+match an existing team or alias are created as canonical teams; there is no
+fuzzy matching. Conflicting canonical/alias identities are reported rather
+than guessed.
+
+Imports are idempotent by competition, season, home team, and away team.
+Identical existing fixtures are skipped; missing schedule/result fields may be
+filled in. A different incoming score never overwrites an existing result and
+is reported as a row failure. Invalid rows are reported while other valid rows
+can be imported; the command then exits non-zero. Fatal file, header,
+configuration, or database failures roll back match data. `--dry-run` performs
+validation and reports counts without persisting competition, season, team, or
+match data; its `CSVImportRun` summary remains recorded. A bounded set of row
+errors and aggregate counts are stored for each run.
+
+`backend\apps\data_ingestion\testdata\synthetic_epl_matches.csv` is a tiny,
+synthetic-only test fixture with invented team names and scores. It is not
+historical EPL data and must not be used as evidence of real match outcomes.
 
 ## Before production exposure
 
@@ -91,4 +144,5 @@ These commands use the configured database. The test suite mocks provider HTTP r
 - Django REST Framework serves JSON API responses.
 - PostgreSQL is supported through `DATABASE_URL`; SQLite is the local-development fallback.
 - Provider access remains isolated in `apps.data_ingestion.provider`.
+- Historical CSV ingestion is isolated in `apps.data_ingestion.services.csv_import` and records source/import provenance.
 - No prediction model or frontend functionality is included yet. Predictions must not be presented until implemented and evaluated with time-based backtesting.
