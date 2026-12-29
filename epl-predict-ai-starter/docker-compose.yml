@@ -1,0 +1,28 @@
+services:
+  db:
+    image: postgres:16
+    container_name: epl-predict-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: epl_predict
+      POSTGRES_USER: epl_user
+      POSTGRES_PASSWORD: epl_password
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U epl_user -d epl_predict"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: epl-predict-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+
+volumes:
+  postgres_data:
