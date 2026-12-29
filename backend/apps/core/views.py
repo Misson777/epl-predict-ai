@@ -9,7 +9,8 @@ from rest_framework.response import Response
 @permission_classes([AllowAny])
 def health(request):
     try:
-        connection.ensure_connection()
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT 1")
     except DatabaseError:
         return Response(
             {

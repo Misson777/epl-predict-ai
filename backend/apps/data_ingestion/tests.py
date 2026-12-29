@@ -1,6 +1,7 @@
 from unittest.mock import Mock, patch
 
 import requests
+from django.core.cache import cache
 from django.test import Client, SimpleTestCase, override_settings
 
 from .provider import (
@@ -14,6 +15,9 @@ from .provider import (
 
 
 class FootballDataClientTests(SimpleTestCase):
+    def setUp(self):
+        cache.clear()
+
     @override_settings(FOOTBALL_DATA_TOKEN="")
     def test_missing_token_raises_configuration_error(self):
         with self.assertRaises(ProviderConfigurationError):
@@ -93,7 +97,10 @@ class FootballDataClientTests(SimpleTestCase):
         with self.assertRaises(ValueError):
             client.get_competition("../PL")
 
-    @override_settings(FOOTBALL_DATA_TOKEN="")
+    @override_settings(
+        FOOTBALL_DATA_TOKEN="",
+        FOOTBALL_DATA_PROVIDER_ENDPOINT_ENABLED=True,
+    )
     def test_api_reports_missing_credentials_without_exposing_details(self):
         response = Client().get("/api/provider/competition/")
 
@@ -103,7 +110,10 @@ class FootballDataClientTests(SimpleTestCase):
             {"error": "Football data provider is not configured."},
         )
 
-    @override_settings(FOOTBALL_DATA_TOKEN="test-token")
+    @override_settings(
+        FOOTBALL_DATA_TOKEN="test-token",
+        FOOTBALL_DATA_PROVIDER_ENDPOINT_ENABLED=True,
+    )
     @patch("apps.data_ingestion.provider.requests.Session.get")
     def test_api_returns_selected_competition_fields(self, mock_get):
         response_data = {
@@ -133,7 +143,10 @@ class FootballDataClientTests(SimpleTestCase):
             },
         )
 
-    @override_settings(FOOTBALL_DATA_TOKEN="test-token")
+    @override_settings(
+        FOOTBALL_DATA_TOKEN="test-token",
+        FOOTBALL_DATA_PROVIDER_ENDPOINT_ENABLED=True,
+    )
     @patch(
         "apps.data_ingestion.provider.requests.Session.get",
         side_effect=requests.Timeout("sensitive request detail"),
@@ -144,3 +157,50 @@ class FootballDataClientTests(SimpleTestCase):
         self.assertEqual(response.status_code, 504)
         self.assertNotIn("sensitive request detail", response.content.decode())
         self.assertNotIn("test-token", response.content.decode())
+
+    @override_settings(FOOTBALL_DATA_PROVIDER_ENDPOINT_ENABLED=False)
+    @patch("apps.data_ingestion.provider.requests.Session.get")
+    def test_disabled_provider_endpoint_returns_unavailable_without_request(
+        self, mock_get
+    ):
+        response = Client().get("/api/provider/competition/")
+
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(
+            response.json(),
+            {"error": "Football data provider endpoint is unavailable."},
+        )
+        mock_get.assert_not_called()
+
+    @override_settings(
+        FOOTBALL_DATA_TOKEN="test-token",
+        FOOTBALL_DATA_PROVIDER_ENDPOINT_ENABLED=True,
+    )
+    @patch(
+        "apps.data_ingestion.views.ProviderEndpointThrottle.THROTTLE_RATES",
+        {"provider": "2/minute"},
+    )
+    @patch("apps.data_ingestion.provider.requests.Session.get")
+    def test_provider_endpoint_throttles_requests(self, mock_get):
+        provider_response = Mock(status_code=200)
+        provider_response.json.return_value = {
+            "name": "Premier League",
+            "code": "PL",
+            "area": {"name": "England"},
+        }
+        mock_get.return_value = provider_response
+        client = Client()
+
+        responses = [
+            client.get(
+                "/api/provider/competition/",
+                REMOTE_ADDR="192.0.2.20",
+            )
+            for _ in range(3)
+        ]
+
+        self.assertEqual(
+            [response.status_code for response in responses],
+            [200, 200, 429],
+        )
+        self.assertEqual(mock_get.call_count, 2)

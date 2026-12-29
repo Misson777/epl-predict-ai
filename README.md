@@ -14,11 +14,13 @@ From the project root:
 
 ```powershell
 Copy-Item .env.example .env
-py -3.11 -m venv .venv
+py -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
 pip install -r backend\requirements.txt
 ```
+
+Ensure `py --version` reports Python 3.11 or newer before creating the environment.
 
 PowerShell may block virtual-environment activation. For the current terminal only, run:
 
@@ -54,6 +56,8 @@ Copy `.env.example` to `.env`. Django reads that file from the project root.
 | `DJANGO_CSRF_TRUSTED_ORIGINS` | Optional comma-separated trusted origins, including scheme (for example `https://example.com`). |
 | `DATABASE_URL` | Optional in development: omit for local SQLite. Required when debug mode is off and must point to PostgreSQL. |
 | `FOOTBALL_DATA_TOKEN` | Optional server-side Football-Data.org API token. Never expose it to frontend code or commit it. |
+| `FOOTBALL_DATA_PROVIDER_ENDPOINT_ENABLED` | Optional boolean. Defaults to `DJANGO_DEBUG`, so it is enabled in local development and disabled when debug mode is off. |
+| `FOOTBALL_DATA_PROVIDER_RATE_LIMIT` | DRF anonymous-request throttle for the provider endpoint; defaults to `5/hour` per client IP. Use a DRF rate format such as `10/hour`. |
 | `REDIS_URL` | Reserved for the future background-task integration; Redis is not currently used by the backend. |
 
 CORS is not enabled because this repository has no separate-origin frontend yet. Add and configure CORS only when that integration requires it.
@@ -61,7 +65,7 @@ CORS is not enabled because this repository has no separate-origin frontend yet.
 ## Available endpoints
 
 - `GET /api/health/` — reports application status and database connectivity. Returns `503` if the database cannot be reached.
-- `GET /api/provider/competition/` — connectivity check for the English Premier League through Football-Data.org. Requires `FOOTBALL_DATA_TOKEN`; reports configuration, rate-limit, timeout, and upstream failures without returning credentials or upstream response details.
+- `GET /api/provider/competition/` — local-development connectivity check for the English Premier League through Football-Data.org. Disabled with a safe `503` response when `FOOTBALL_DATA_PROVIDER_ENDPOINT_ENABLED` is false. When enabled, it requires `FOOTBALL_DATA_TOKEN` and applies the configured DRF throttle; provider failures do not expose credentials or upstream response details.
 
 The provider endpoint returns selected competition fields only. Provider data is external input, not a prediction.
 
@@ -79,7 +83,7 @@ These commands use the configured database. The test suite mocks provider HTTP r
 ## Before production exposure
 
 - Configure HTTPS at the deployment ingress or reverse proxy. Django's `check --deploy` currently reports that HSTS and HTTPS redirection are not configured; enable them only after the actual TLS/proxy behavior is verified.
-- Restrict the anonymous provider connectivity endpoint at the network edge or add suitable authentication/rate limiting before public exposure, to prevent third parties consuming the provider token's request quota.
+- The provider endpoint is disabled by default when debug mode is off. If explicitly enabled in a deployment, protect it at the network edge; the built-in throttle uses Django's configured cache and the default local-memory cache is not shared across worker processes.
 - The Compose PostgreSQL and Redis ports bind to loopback for local development. Replace the sample PostgreSQL credentials before using the stack outside a developer machine.
 
 ## Architecture notes
