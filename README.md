@@ -1,53 +1,90 @@
-# EPL Predict AI — Starter
+# EPL Predict AI
 
-Initial development scaffold for an EPL prediction platform.
+Backend foundation for the EPL prediction platform. Prediction models and frontend functionality have not been implemented yet.
 
 ## Requirements
-- Python 3.11+
-- Node.js 20+ (frontend setup comes in the next milestone)
-- Docker Desktop with Compose
+
+- Python 3.11 or newer
 - Git
+- Docker Desktop with Compose (optional, for PostgreSQL)
 
-## 1. Configure environment
-Copy `.env.example` to `.env` and set `FOOTBALL_DATA_TOKEN` after registering at https://www.football-data.org/client/register.
+## Windows setup (PowerShell)
 
-## 2. Start infrastructure
-```powershell
-docker compose up -d db redis
-```
-
-## 3. Create Python environment
 From the project root:
+
 ```powershell
-py -3.12 -m venv .venv
+Copy-Item .env.example .env
+py -3.11 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
 pip install -r backend\requirements.txt
 ```
 
-If PowerShell blocks activation, run:
+PowerShell may block virtual-environment activation. For the current terminal only, run:
+
 ```powershell
 Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 .\.venv\Scripts\Activate.ps1
 ```
 
-## 4. Run Django
+The backend uses SQLite when `DATABASE_URL` is unset, so PostgreSQL is optional for local development. To use the included local PostgreSQL service:
+
 ```powershell
-cd backend
-python manage.py migrate
-python manage.py runserver
+docker compose up -d db
 ```
-Open http://127.0.0.1:8000/api/health/
 
-## 5. Test the provider connection
-With `FOOTBALL_DATA_TOKEN` configured, open:
-http://127.0.0.1:8000/api/provider/competition/
+Uncomment the `DATABASE_URL` example in `.env` to connect. The credentials in `docker-compose.yml` are for local development only; replace them before using a shared or production environment.
 
-The token is read only on the server. Never put it in frontend JavaScript or commit `.env`.
+Start Django from the project root:
 
-## Architecture decisions
-- Provider responses are external inputs, not prediction outputs.
-- Store normalized data before using it in models.
-- Do not train on future information (temporal leakage).
-- Keep prediction probabilities calibrated and evaluate with log loss and Brier score.
-- This starter does not yet claim to produce reliable match predictions; the model is built in a later milestone.
+```powershell
+python backend\manage.py migrate
+python backend\manage.py runserver
+```
+
+## Environment configuration
+
+Copy `.env.example` to `.env`. Django reads that file from the project root.
+
+| Variable | Purpose |
+| --- | --- |
+| `DJANGO_SECRET_KEY` | Django signing key. The example value is only a placeholder. Set a private value of at least 50 characters outside development; Django rejects missing, short, or placeholder values when debug mode is off. |
+| `DJANGO_DEBUG` | Django debug mode; defaults to `True` for local development. Set to `False` outside development. |
+| `DJANGO_ALLOWED_HOSTS` | Comma-separated hostnames accepted by Django. Defaults to `127.0.0.1,localhost`. Set explicitly when debug mode is off. |
+| `DJANGO_CSRF_TRUSTED_ORIGINS` | Optional comma-separated trusted origins, including scheme (for example `https://example.com`). |
+| `DATABASE_URL` | Optional in development: omit for local SQLite. Required when debug mode is off and must point to PostgreSQL. |
+| `FOOTBALL_DATA_TOKEN` | Optional server-side Football-Data.org API token. Never expose it to frontend code or commit it. |
+| `REDIS_URL` | Reserved for the future background-task integration; Redis is not currently used by the backend. |
+
+CORS is not enabled because this repository has no separate-origin frontend yet. Add and configure CORS only when that integration requires it.
+
+## Available endpoints
+
+- `GET /api/health/` — reports application status and database connectivity. Returns `503` if the database cannot be reached.
+- `GET /api/provider/competition/` — connectivity check for the English Premier League through Football-Data.org. Requires `FOOTBALL_DATA_TOKEN`; reports configuration, rate-limit, timeout, and upstream failures without returning credentials or upstream response details.
+
+The provider endpoint returns selected competition fields only. Provider data is external input, not a prediction.
+
+## Tests and checks
+
+From the project root, with the virtual environment activated:
+
+```powershell
+python backend\manage.py check
+python backend\manage.py test apps.core apps.data_ingestion
+```
+
+These commands use the configured database. The test suite mocks provider HTTP requests and does not require an API token or a live provider connection.
+
+## Before production exposure
+
+- Configure HTTPS at the deployment ingress or reverse proxy. Django's `check --deploy` currently reports that HSTS and HTTPS redirection are not configured; enable them only after the actual TLS/proxy behavior is verified.
+- Restrict the anonymous provider connectivity endpoint at the network edge or add suitable authentication/rate limiting before public exposure, to prevent third parties consuming the provider token's request quota.
+- The Compose PostgreSQL and Redis ports bind to loopback for local development. Replace the sample PostgreSQL credentials before using the stack outside a developer machine.
+
+## Architecture notes
+
+- Django REST Framework serves JSON API responses.
+- PostgreSQL is supported through `DATABASE_URL`; SQLite is the local-development fallback.
+- Provider access remains isolated in `apps.data_ingestion.provider`.
+- No prediction model or frontend functionality is included yet. Predictions must not be presented until implemented and evaluated with time-based backtesting.
